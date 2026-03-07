@@ -59,16 +59,30 @@ export VSO_AGENT_IGNORE="AZP_TOKEN,AZP_TOKEN_FILE"
 
 print_header "1. Determining matching Azure Pipelines agent..."
 
-AZP_AGENT_PACKAGES=$(curl -LsS \
+AGENT_API_URL="${AZP_URL}/_apis/distributedtask/packages/agent?platform=${TARGETARCH}&top=1"
+AZP_AGENT_PACKAGES=$(curl -LsS -w "\n%{http_code}" \
     -u user:$(cat "${AZP_TOKEN_FILE}") \
     -H "Accept:application/json" \
-    "${AZP_URL}/_apis/distributedtask/packages/agent?platform=${TARGETARCH}&top=1")
+    "${AGENT_API_URL}")
+HTTP_CODE=$(echo "${AZP_AGENT_PACKAGES}" | tail -n1)
+AZP_AGENT_PACKAGES=$(echo "${AZP_AGENT_PACKAGES}" | sed '$d')
 
-AZP_AGENT_PACKAGE_LATEST_URL=$(echo "${AZP_AGENT_PACKAGES}" | jq -r ".value[0].downloadUrl")
+if ! AZP_AGENT_PACKAGE_LATEST_URL=$(echo "${AZP_AGENT_PACKAGES}" | jq -r ".value[0].downloadUrl" 2>/dev/null); then
+  echo 1>&2 "error: API response is not valid JSON (HTTP ${HTTP_CODE})"
+  echo 1>&2 "URL: ${AGENT_API_URL}"
+  echo 1>&2 "Response (first 500 chars):"
+  echo "${AZP_AGENT_PACKAGES}" | head -c 500 | sed 's/^/  /' 1>&2
+  echo 1>&2 ""
+  echo 1>&2 "Check: AZP_URL, PAT scope (Agent Pools Read & manage), and PAT expiry."
+  exit 1
+fi
 
 if [ -z "${AZP_AGENT_PACKAGE_LATEST_URL}" -o "${AZP_AGENT_PACKAGE_LATEST_URL}" == "null" ]; then
-  echo 1>&2 "error: could not determine a matching Azure Pipelines agent"
-  echo 1>&2 "check that account "${AZP_URL}" is correct and the token is valid for that account"
+  echo 1>&2 "error: could not determine a matching Azure Pipelines agent (HTTP ${HTTP_CODE})"
+  echo 1>&2 "Response (first 500 chars):"
+  echo "${AZP_AGENT_PACKAGES}" | head -c 500 | sed 's/^/  /' 1>&2
+  echo 1>&2 ""
+  echo 1>&2 "check that account ${AZP_URL} is correct and the token is valid for that account"
   exit 1
 fi
 

@@ -1,0 +1,81 @@
+# Azure DevOps agent with Docker-in-Docker (DinD) sidecar for K3s/Kubernetes.
+# Use this when there is no Docker daemon on the host; the sidecar provides one in-cluster.
+#
+# 1. Replace AGENT_IMAGE with your built agent image.
+# 2. Set AZP_URL, AZP_TOKEN (or AZP_TOKEN_FILE), and optionally AZP_POOL, AZP_AGENT_NAME.
+# 3. Apply: kubectl apply -f k8s/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: azure-devops-agent
+  namespace: azure-devops-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: azure-devops-agent
+  template:
+    metadata:
+      labels:
+        app: azure-devops-agent
+    spec:
+      containers:
+        # Docker daemon sidecar (required for pipelines that run `docker build` etc.)
+        # Insecure registry via dockerd args (no volume mount needed; works in all environments)
+        - name: dind
+          image: docker:24-dind
+          args:
+            - --insecure-registry=registry.dabrain.io:8080
+          securityContext:
+            privileged: true
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: ""
+          volumeMounts:
+            - name: docker-sock
+              mountPath: /var/run
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+
+        # Azure DevOps agent (uses DOCKER_HOST to talk to the DinD sidecar)
+        - name: agent
+          image: registry.dabrain.io:8080/azure-devops-agent:latest
+          imagePullPolicy: Always
+          securityContext:
+            runAsUser: 0  # root so agent can use DinD socket (no host Docker)
+          env:
+            - name: AZP_URL
+              value: "https://dev.azure.com/joaoppcastelo"
+            - name: AZP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: azp-agent-token
+                  key: token
+            - name: AZP_POOL
+              value: "Self-hosted agent pool"
+            - name: DOCKER_HOST
+              value: "unix:///var/run/docker/docker.sock"
+            # Match DinD daemon API (client 1.52+ would otherwise fail: "Maximum supported API version is 1.43")
+            - name: DOCKER_API_VERSION
+              value: "1.43"
+            # Run as root so the agent can use the DinD socket (no host Docker)
+            - name: AGENT_ALLOW_RUNASROOT
+              value: "true"
+          volumeMounts:
+            - name: docker-sock
+              mountPath: /var/run/docker
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+      volumes:
+        - name: docker-sock
+          emptyDir: {}
