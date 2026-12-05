@@ -4,7 +4,7 @@ ENV TARGETARCH="linux-arm64"
 
 RUN apt update && \
   apt upgrade -y && \
-  apt install -y ca-certificates curl git jq libicu74 unzip wget
+  apt install -y ca-certificates curl git jq libicu78 unzip wget
 
 # Install Docker Engine from Docker's official apt repository (https://docs.docker.com/engine/install/ubuntu/)
 RUN install -m 0755 -d /etc/apt/keyrings && \
